@@ -1,0 +1,982 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>Unitree RL Lab 统一学习资料</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 18mm 16mm;
+    }
+    body {
+      font-family: "Noto Sans CJK SC", "Noto Sans CJK", sans-serif;
+      color: #1f2933;
+      font-size: 11pt;
+      line-height: 1.65;
+    }
+    h1 {
+      font-size: 24pt;
+      margin: 0 0 5mm 0;
+      color: #111827;
+    }
+    h2 {
+      font-size: 16pt;
+      margin: 8mm 0 2mm 0;
+      padding-bottom: 1mm;
+      border-bottom: 1px solid #c9d2dc;
+      color: #111827;
+    }
+    h3 {
+      font-size: 13pt;
+      margin: 5mm 0 1mm 0;
+      color: #243b53;
+    }
+    h4 {
+      font-size: 11.5pt;
+      margin: 3.5mm 0 1mm 0;
+      color: #334e68;
+    }
+    p {
+      margin: 1.5mm 0;
+    }
+    ul, ol {
+      margin: 1.5mm 0 1.5mm 7mm;
+      padding: 0;
+    }
+    li {
+      margin: 0.8mm 0;
+    }
+    code {
+      font-family: "Noto Sans Mono", monospace;
+      background: #eef2f7;
+      padding: 0.3mm 0.8mm;
+      border-radius: 2mm;
+      font-size: 10pt;
+    }
+    pre {
+      font-family: "Noto Sans Mono", monospace;
+      background: #f4f7fb;
+      border: 1px solid #d8e0ea;
+      padding: 3mm;
+      border-radius: 2mm;
+      white-space: pre-wrap;
+      font-size: 9.5pt;
+      line-height: 1.45;
+    }
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      margin: 3mm 0;
+      font-size: 10pt;
+    }
+    th, td {
+      border: 1px solid #c9d2dc;
+      padding: 1.5mm 2mm;
+      vertical-align: top;
+    }
+    th {
+      background: #e9eff6;
+      color: #111827;
+    }
+    .subtitle {
+      font-size: 12pt;
+      color: #52606d;
+      margin-bottom: 7mm;
+    }
+    .note {
+      border-left: 4px solid #3b82f6;
+      background: #eef6ff;
+      padding: 2mm 3mm;
+      margin: 3mm 0;
+    }
+    .warn {
+      border-left: 4px solid #d97706;
+      background: #fff7ed;
+      padding: 2mm 3mm;
+      margin: 3mm 0;
+    }
+  </style>
+</head>
+<body>
+  <h1>Unitree RL Lab 统一学习资料</h1>
+  <p class="subtitle">从仓库结构、Python 训练链路到 C++ 部署闭环的完整学习笔记。以 G1 29dof Velocity 任务为主线。</p>
+
+  <h2>1. 先建立总图：这个工程到底在做什么</h2>
+  <p>这个仓库的核心目标很明确：</p>
+  <pre>在 Isaac Lab 里训练 Unitree 机器人的强化学习策略
+-> 导出策略和部署配置
+-> 在 C++ 控制器里加载
+-> 在 Mujoco 或真实机器人上运行</pre>
+  <p>如果只看主线，可以先把工程分成两半：</p>
+  <ul>
+    <li><code>source/unitree_rl_lab</code>：Python 训练端。定义机器人、任务、观测、动作、奖励、训练脚本。</li>
+    <li><code>deploy</code>：C++ 部署端。读取 <code>deploy.yaml</code> 和 <code>policy.onnx</code>，接上 Unitree SDK。</li>
+  </ul>
+
+  <h3>最关键的一句话</h3>
+  <pre>Python 负责“学”
+C++ 负责“跑”</pre>
+  <p>更精确一点：</p>
+  <pre>Python:
+  定义 RL 问题
+  训练策略
+  导出 deploy.yaml
+  导出 policy.onnx
+
+C++:
+  读取 deploy.yaml
+  读取 policy.onnx
+  从 lowstate 构造 observation
+  推理 action
+  写 lowcmd 控制电机</pre>
+
+  <h2>2. 顶层目录怎么理解</h2>
+  <table>
+    <tr><th>目录/文件</th><th>作用</th></tr>
+    <tr><td><code>README.md</code></td><td>项目总说明，安装、训练、推理、部署流程。</td></tr>
+    <tr><td><code>unitree_rl_lab.sh</code></td><td>训练端总入口脚本，把命令转发到 Python。</td></tr>
+    <tr><td><code>scripts/</code></td><td>训练、播放、列出环境等脚本。</td></tr>
+    <tr><td><code>source/unitree_rl_lab/</code></td><td>核心 Python 包，含 task、asset、utils。</td></tr>
+    <tr><td><code>deploy/</code></td><td>C++ 部署控制器，含 ONNX Runtime、FSM、机器人配置。</td></tr>
+    <tr><td><code>logs/</code></td><td>训练输出目录，含 checkpoint、env.yaml、agent.yaml、deploy.yaml、exported/policy.onnx。</td></tr>
+    <tr><td><code>docker/</code></td><td>容器环境。</td></tr>
+    <tr><td><code>doc/</code></td><td>许可证等文档。</td></tr>
+  </table>
+
+  <h2>3. README.md 提供了什么信息</h2>
+  <p><code>README.md</code> 不是代码，但它定义了学习顺序。它告诉我们：</p>
+  <ul>
+    <li>工程基于 Isaac Lab。</li>
+    <li>当前支持 Go2、H1、G1-29dof。</li>
+    <li>训练命令：<code>./unitree_rl_lab.sh -t --task Unitree-G1-29dof-Velocity</code></li>
+    <li>推理/导出命令：<code>./unitree_rl_lab.sh -p --task Unitree-G1-29dof-Velocity</code></li>
+    <li>部署控制器在 <code>deploy/robots/g1_29dof</code></li>
+  </ul>
+  <p>它还间接说明了两个关键产物：</p>
+  <ul>
+    <li><code>policy.onnx</code>：神经网络本体，输入 observation，输出 raw action。</li>
+    <li><code>deploy.yaml</code>：C++ 运行说明书，告诉部署端 observation 顺序、action 缩放、关节映射、PD 参数等。</li>
+  </ul>
+
+  <h2>4. unitree_rl_lab.sh：训练端命令分发器</h2>
+  <p>这是 Bash 脚本，不是 Python，也不是 C++。它的工作很纯粹：</p>
+  <pre>./unitree_rl_lab.sh -l
+  -> python scripts/list_envs.py
+
+./unitree_rl_lab.sh -t ...
+  -> python scripts/rsl_rl/train.py --headless ...
+
+./unitree_rl_lab.sh -p ...
+  -> python scripts/rsl_rl/play.py ...
+
+./unitree_rl_lab.sh -i
+  -> pip install -e source/unitree_rl_lab/</pre>
+
+  <h3>这里顺手掌握的 Bash 基础</h3>
+  <ul>
+    <li><code>#!/usr/bin/env bash</code>：指定脚本解释器。</li>
+    <li><code>name=value</code>：Bash 变量赋值，等号两边不能有空格。</li>
+    <li><code>${name}</code>：读取变量。</li>
+    <li><code>if ...; then ... fi</code>：条件语句。</li>
+    <li><code>case "$1" in ... esac</code>：根据第一个命令行参数分发。</li>
+    <li><code>shift</code>：丢掉当前第一个参数。</li>
+    <li><code>"$@"</code>：剩余全部参数。</li>
+  </ul>
+
+  <div class="note">
+    <p><strong>通俗理解：</strong>这个脚本不是在“做训练”，它只是个前台接待。真正干活的是后面的 Python 脚本。</p>
+  </div>
+
+  <h2>5. list_envs.py：为什么 import 会触发任务注册</h2>
+  <p>脚本：</p>
+  <pre>scripts/list_envs.py</pre>
+  <p>它的工作是：</p>
+  <pre>递归 import 所有 task package
+-> 执行各个 __init__.py 顶层代码
+-> 触发 gym.register(...)
+-> 从 gym.registry 里把 Unitree 任务打印出来</pre>
+
+  <h3>顶层代码是什么</h3>
+  <p>顶层代码就是写在 Python 文件最外层的语句。</p>
+  <pre>import gymnasium as gym   # 顶层代码
+gym.register(...)         # 顶层代码
+
+def f():
+    gym.register(...)     # 不是顶层代码，只有调用 f() 才执行</pre>
+  <p>所以 Python 里：</p>
+  <pre>import 某个模块
+-> 模块顶层代码会执行</pre>
+  <p>这就是为什么任务注册可以写在 <code>__init__.py</code> 里。</p>
+
+  <h3>这里顺手掌握的 Python 基础</h3>
+  <ul>
+    <li><code>import</code>：运行时加载模块并执行顶层代码，不是 C++ 那种纯预处理 include。</li>
+    <li><code>sys.path</code>：Python 模块搜索路径。</li>
+    <li><code>yield</code>：生成器，边遍历边产出结果。</li>
+    <li><code>if __name__ == "__main__"</code>：区分“直接运行”和“被 import”。</li>
+  </ul>
+
+  <h2>6. __init__.py：任务路由表</h2>
+  <p>G1 29dof 的任务注册文件是：</p>
+  <pre>source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/g1/29dof/__init__.py</pre>
+  <p>核心内容是：</p>
+  <pre>gym.register(
+    id="Unitree-G1-29dof-Velocity",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    kwargs={
+        "env_cfg_entry_point": "...velocity_env_cfg:RobotEnvCfg",
+        "play_env_cfg_entry_point": "...velocity_env_cfg:RobotPlayEnvCfg",
+        "rsl_rl_cfg_entry_point": "...rsl_rl_ppo_cfg:BasePPORunnerCfg",
+    },
+)</pre>
+
+  <p>这里要记住 4 个映射：</p>
+  <table>
+    <tr><th>字段</th><th>含义</th></tr>
+    <tr><td><code>id</code></td><td>命令行里的任务名，例如 <code>--task Unitree-G1-29dof-Velocity</code></td></tr>
+    <tr><td><code>entry_point</code></td><td>环境类入口，使用 Isaac Lab 的 <code>ManagerBasedRLEnv</code></td></tr>
+    <tr><td><code>env_cfg_entry_point</code></td><td>训练环境配置 <code>RobotEnvCfg</code></td></tr>
+    <tr><td><code>play_env_cfg_entry_point</code></td><td>推理环境配置 <code>RobotPlayEnvCfg</code></td></tr>
+    <tr><td><code>rsl_rl_cfg_entry_point</code></td><td>PPO 配置 <code>BasePPORunnerCfg</code></td></tr>
+  </table>
+
+  <div class="note">
+    <p><strong>通俗理解：</strong><code>__init__.py</code> 不是在定义机器人怎么走路，它只是把“任务名”绑定到“环境配置”和“PPO 配置”。它更像路由表。</p>
+  </div>
+
+  <h2>7. G1 的 velocity_env_cfg.py：环境长什么样</h2>
+  <p>主文件：</p>
+  <pre>source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/g1/29dof/velocity_env_cfg.py</pre>
+  <p>这是整个 G1 Velocity 任务的核心定义。它声明了：</p>
+  <pre>这个机器人在什么环境里
+看什么 observation
+输出什么 action
+按什么 reward 学习
+什么情况下 reset
+难度怎么逐渐增加</pre>
+
+  <h3>7.1 文件结构</h3>
+  <ul>
+    <li><code>RobotSceneCfg</code>：地形、机器人、传感器、灯光。</li>
+    <li><code>EventCfg</code>：随机化、reset、扰动。</li>
+    <li><code>CommandsCfg</code>：目标速度命令。</li>
+    <li><code>ActionsCfg</code>：策略输出关节位置目标。</li>
+    <li><code>ObservationsCfg</code>：actor / critic 的输入。</li>
+    <li><code>RewardsCfg</code>：训练的分数系统。</li>
+    <li><code>TerminationsCfg</code>：episode 结束条件。</li>
+    <li><code>CurriculumCfg</code>：地形和命令范围逐渐加难。</li>
+    <li><code>RobotEnvCfg</code>：总装配。</li>
+    <li><code>RobotPlayEnvCfg</code>：推理/播放专用的轻量配置。</li>
+  </ul>
+
+  <h3>7.2 这里顺手掌握的 Python 写法</h3>
+  <ul>
+    <li><code>@configclass</code>：Isaac Lab 的配置类装饰器。</li>
+    <li><code>class A(B)</code>：Python 继承，类似 C++ 的 <code>class A : public B</code>。</li>
+    <li><code>x: SomeType = value</code>：类型标注 + 默认值。Python 类型标注更多是说明和框架支持，不是 C++ 那种编译期强约束。</li>
+    <li><code>ROBOT_CFG.replace(...)</code>：复制配置并替换字段，避免改原对象。</li>
+  </ul>
+
+  <h2>8. Scene：地形、机器人、传感器</h2>
+  <h3>8.1 地形</h3>
+  <p>G1 里定义了 terrain generator，用来生成训练地面。当前核心是平地为主，也为后续 terrain curriculum 留了扩展位置。</p>
+  <p>这部分的工程意义是：</p>
+  <pre>地面怎么定义
+-> 影响脚底接触
+-> 影响步态学习
+-> 影响 sim2real 鲁棒性</pre>
+
+  <h3>8.2 机器人</h3>
+  <p>G1 环境里导入的是：</p>
+  <pre>UNITREE_G1_29DOF_CFG as ROBOT_CFG</pre>
+  <p>这说明这个环境用的是 <code>unitree.py</code> 里定义的 G1 29 自由度机器人模型，包括：</p>
+  <ul>
+    <li>USD/URDF 路径</li>
+    <li>默认关节角</li>
+    <li>执行器 stiffness / damping / effort limit</li>
+    <li>SDK 关节顺序 <code>joint_sdk_names</code></li>
+  </ul>
+
+  <h3>8.3 传感器</h3>
+  <ul>
+    <li><code>ContactSensorCfg</code>：接触传感器，用于 gait、feet_slide、undesired_contacts 等 reward。</li>
+    <li><code>RayCasterCfg height_scanner</code>：高度扫描器，当前 G1 policy 没直接使用，但给复杂地形扩展留了入口。</li>
+  </ul>
+
+  <h2>9. EventCfg：环境怎么随机化和扰动</h2>
+  <p>G1 的事件分三类：</p>
+  <table>
+    <tr><th>mode</th><th>触发时机</th><th>作用</th></tr>
+    <tr><td><code>startup</code></td><td>环境创建时</td><td>随机化摩擦、质量</td></tr>
+    <tr><td><code>reset</code></td><td>episode 重置时</td><td>重置 base 姿态、关节状态</td></tr>
+    <tr><td><code>interval</code></td><td>训练过程中定时触发</td><td>推机器人一下，训练抗干扰</td></tr>
+  </table>
+
+  <h3>具体项</h3>
+  <ul>
+    <li><code>physics_material</code>：随机化刚体材质，主要是摩擦。</li>
+    <li><code>add_base_mass</code>：给 torso 随机质量偏差。</li>
+    <li><code>reset_base</code>：重置机器人基座姿态。</li>
+    <li><code>reset_robot_joints</code>：重置关节状态。</li>
+    <li><code>push_robot</code>：定时施加速度扰动。</li>
+  </ul>
+  <p>这些都属于 <strong>domain randomization</strong> 和扰动训练。目的是让策略不要只适应一个“完美仿真世界”。</p>
+
+  <h2>10. CommandsCfg：策略到底要完成什么任务</h2>
+  <p>G1 的命令是：</p>
+  <pre>base_velocity</pre>
+  <p>也就是目标速度：</p>
+  <ul>
+    <li><code>lin_vel_x</code>：前后速度</li>
+    <li><code>lin_vel_y</code>：左右速度</li>
+    <li><code>ang_vel_z</code>：绕竖直轴转向角速度</li>
+  </ul>
+  <p>训练中命令不是一直不变，而是按 <code>resampling_time_range</code> 定期重采样。</p>
+  <p>同时定义了两套范围：</p>
+  <ul>
+    <li><code>ranges</code>：初期训练较小的命令范围。</li>
+    <li><code>limit_ranges</code>：最终允许的最大命令范围。</li>
+  </ul>
+  <p>curriculum 会逐步把 <code>ranges</code> 向 <code>limit_ranges</code> 推进。</p>
+
+  <h2>11. ActionsCfg：策略输出什么</h2>
+  <p>G1 用的是：</p>
+  <pre>JointPositionAction(
+  scale=0.25,
+  use_default_offset=True
+)</pre>
+  <p>含义：</p>
+  <pre>target_joint_pos = raw_action * 0.25 + default_joint_pos</pre>
+  <p>也就是说，策略不是直接输出绝对关节角，而是输出“相对默认姿态的偏移量”。</p>
+  <p>这有两个好处：</p>
+  <ul>
+    <li>策略更容易学，因为默认站姿本身是合理的起点。</li>
+    <li>部署时可以直接复现：C++ 只要拿到 scale 和 default offset 就行。</li>
+  </ul>
+
+  <h2>12. ObservationsCfg：actor 和 critic 看到什么</h2>
+  <h3>12.1 policy observation</h3>
+  <p>G1 的 actor/policy 看的是：</p>
+  <pre>base_ang_vel
+projected_gravity
+velocity_commands
+joint_pos_rel
+joint_vel_rel
+last_action</pre>
+  <p>这些基本都来自真实机器人可获得的量：</p>
+  <ul>
+    <li>IMU 陀螺仪</li>
+    <li>IMU 姿态估计出的重力方向</li>
+    <li>遥控命令</li>
+    <li>关节位置</li>
+    <li>关节速度</li>
+    <li>上一帧 action</li>
+  </ul>
+
+  <h3>12.2 critic observation</h3>
+  <p>critic 比 actor 多了：</p>
+  <pre>base_lin_vel</pre>
+  <p>这属于 privileged observation。训练时 critic 可以看更多仿真真值，帮助估值更稳；部署时 actor 不依赖它。</p>
+
+  <h3>12.3 history_length</h3>
+  <p>G1 policy 和 critic 都设置了：</p>
+  <pre>history_length = 5</pre>
+  <p>意思是 actor/critic 看到的不是一帧观测，而是最近 5 帧历史拼接后的结果。</p>
+  <p>这很重要，因为单帧信息有时不够判断动态状态。历史堆叠相当于给策略一点短时记忆。</p>
+
+  <h2>13. Reward：为什么策略最后会学成“走路”</h2>
+  <p>强化学习不会自动理解“走路”。它只会最大化累计 reward。所以 reward 是整个 locomotion 任务最核心的设计。</p>
+
+  <h3>13.1 任务目标奖励</h3>
+  <pre>track_lin_vel_xy
+track_ang_vel_z
+alive</pre>
+  <ul>
+    <li><code>track_lin_vel_xy</code>：奖励跟踪水平速度命令。</li>
+    <li><code>track_ang_vel_z</code>：奖励跟踪转向角速度命令。</li>
+    <li><code>alive</code>：活着就给一点基础分，鼓励别太早失败。</li>
+  </ul>
+
+  <h3>13.2 身体稳定性惩罚</h3>
+  <pre>base_linear_velocity
+base_angular_velocity
+flat_orientation_l2
+base_height</pre>
+  <p>这些项惩罚：</p>
+  <ul>
+    <li>上下乱跳</li>
+    <li>绕 x/y 轴疯狂晃</li>
+    <li>身体姿态偏离直立</li>
+    <li>机身高度偏离目标高度</li>
+  </ul>
+  <p>目的是防止策略通过蹦、歪、蹲、摔这类方式钻空子。</p>
+
+  <h3>13.3 动作平滑和电机友好性惩罚</h3>
+  <pre>joint_vel
+joint_acc
+action_rate
+dof_pos_limits
+energy</pre>
+  <p>它们鼓励：</p>
+  <ul>
+    <li>关节速度不过大</li>
+    <li>加速度不过猛</li>
+    <li>连续动作平滑</li>
+    <li>不撞关节限位</li>
+    <li>不要太耗能</li>
+  </ul>
+
+  <h3>13.4 姿态和步态约束</h3>
+  <pre>joint_deviation_arms
+joint_deviation_waists
+joint_deviation_legs
+gait
+feet_slide
+feet_clearance
+undesired_contacts</pre>
+  <p>这部分把“会前进”进一步塑造成“像人形一样稳定地前进”：</p>
+  <ul>
+    <li>手臂别乱甩</li>
+    <li>腰别大幅乱折</li>
+    <li>腿的某些自由度别乱扭</li>
+    <li>左右脚按近似步态节奏交替支撑</li>
+    <li>脚落地别打滑</li>
+    <li>摆动脚要有合适抬腿高度</li>
+    <li>除了脚，身体其他部位别碰地</li>
+  </ul>
+
+  <div class="note">
+    <p><strong>通俗理解：</strong>reward 不是一句“请你好好走路”，而是把“走路”拆成很多量化条款。策略最终学出来的，是“在这些条款下得分最高的行为”。</p>
+  </div>
+
+  <h2>14. episode、physics step、policy step、rollout 的关系</h2>
+  <p>这一块是很多人第一次接触时最容易混淆的地方。</p>
+
+  <h3>14.1 physics step</h3>
+  <pre>sim.dt = 0.005</pre>
+  <p>表示仿真器每次物理推进 0.005 秒。</p>
+  <pre>physics 频率 = 1 / 0.005 = 200Hz</pre>
+
+  <h3>14.2 policy / RL step</h3>
+  <pre>decimation = 4</pre>
+  <p>表示每 4 个 physics step 才让策略输出一次新动作。</p>
+  <pre>policy step = 0.005 * 4 = 0.02 秒
+policy 频率 = 50Hz</pre>
+
+  <h3>14.3 episode</h3>
+  <pre>episode_length_s = 20.0</pre>
+  <p>表示一局训练最长 20 秒。</p>
+  <pre>20 秒
+= 1000 个 RL step
+= 4000 个 physics step</pre>
+
+  <h3>14.4 rollout</h3>
+  <p>PPO 配置里：</p>
+  <pre>num_steps_per_env = 24</pre>
+  <p>表示每轮更新前，每个环境先采 24 个 RL step。</p>
+  <pre>24 个 RL step = 24 * 0.02 = 0.48 秒仿真时间</pre>
+
+  <h3>14.5 一张总表</h3>
+  <table>
+    <tr><th>概念</th><th>G1 数值</th><th>含义</th></tr>
+    <tr><td>physics step</td><td>0.005s</td><td>仿真器最小动力学步长</td></tr>
+    <tr><td>policy step</td><td>0.02s</td><td>策略每 20ms 决策一次</td></tr>
+    <tr><td>rollout</td><td>24 个 RL step</td><td>PPO 每次收的一小批数据</td></tr>
+    <tr><td>episode</td><td>最多 20s</td><td>一局任务，从 reset 开始到 done 结束</td></tr>
+  </table>
+
+  <div class="note">
+    <p><strong>通俗理解：</strong>physics step 是底层“物理世界刷新频率”，policy step 是上层“神经网络下命令频率”，episode 是“这一局任务活多久”，rollout 是“PPO 一次拿多少数据来更新”。</p>
+  </div>
+
+  <h2>15. Termination 和 reset：一局什么时候结束，怎么重新开始</h2>
+  <p>G1 的终止条件是：</p>
+  <pre>time_out
+base_height
+bad_orientation</pre>
+  <p>含义：</p>
+  <ul>
+    <li><code>time_out</code>：20 秒到了，正常结束。</li>
+    <li><code>base_height</code>：机身高度太低，通常就是摔了。</li>
+    <li><code>bad_orientation</code>：姿态歪得太厉害，失败。</li>
+  </ul>
+  <p>一旦某个并行环境 done，Isaac Lab 会只 reset 这个环境，不会把 4096 个环境全部一起重开。</p>
+  <p>reset 时会顺带做：</p>
+  <pre>curriculum 更新
+scene.reset
+reset 事件（base/joint 状态重置）
+manager buffer 重置</pre>
+
+  <h2>16. Curriculum：地形和命令范围怎么逐渐加难</h2>
+  <p>G1 开了两个 curriculum：</p>
+  <pre>terrain_levels
+lin_vel_cmd_levels</pre>
+  <p>它们都不是每个物理步都更新，而是在环境 reset 时被 curriculum manager 计算。</p>
+
+  <h3>16.1 地形等级</h3>
+  <p>依据机器人这一局走出的距离来升/降地形难度：</p>
+  <ul>
+    <li>走得远：去更难地形。</li>
+    <li>走得差：退回更简单地形。</li>
+  </ul>
+
+  <h3>16.2 速度命令范围</h3>
+  <p>依据 <code>track_lin_vel_xy</code> 的 episode 表现来逐步扩大命令范围，直到 <code>limit_ranges</code>。</p>
+  <p>所以 curriculum 本质上是在做：</p>
+  <pre>先让机器人学简单任务
+-> 学会后再加难度</pre>
+
+  <h2>17. rsl_rl_ppo_cfg.py：PPO 怎么训练它</h2>
+  <p>文件：</p>
+  <pre>source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/agents/rsl_rl_ppo_cfg.py</pre>
+  <p>它定义“怎么学”而不是“学什么”。</p>
+
+  <h3>17.1 Runner 级参数</h3>
+  <pre>num_steps_per_env = 24
+max_iterations = 50000
+save_interval = 100</pre>
+  <ul>
+    <li><code>num_steps_per_env = 24</code>：每个环境每轮先采 24 个 RL step。</li>
+    <li><code>max_iterations = 50000</code>：最多训练 50000 轮。</li>
+    <li><code>save_interval = 100</code>：每 100 轮保存 checkpoint。</li>
+  </ul>
+
+  <h3>17.2 网络结构</h3>
+  <pre>actor_hidden_dims = [512, 256, 128]
+critic_hidden_dims = [512, 256, 128]
+activation = "elu"</pre>
+  <p>也就是 actor 和 critic 都是 3 层 MLP，激活函数是 ELU。</p>
+
+  <h3>17.3 PPO 超参数</h3>
+  <pre>clip_param = 0.2
+entropy_coef = 0.01
+learning_rate = 1e-3
+gamma = 0.99
+lam = 0.95
+desired_kl = 0.01
+num_learning_epochs = 5
+num_mini_batches = 4
+max_grad_norm = 1.0</pre>
+  <p>这套参数整体风格很典型：</p>
+  <pre>比较标准、偏稳的 PPO 设置
+适合连续控制和机器人任务</pre>
+
+  <h2>18. train.py：训练真正怎么启动</h2>
+  <p>入口脚本：</p>
+  <pre>scripts/rsl_rl/train.py</pre>
+  <p>命令链是：</p>
+  <pre>./unitree_rl_lab.sh -t --task Unitree-G1-29dof-Velocity
+-> python scripts/rsl_rl/train.py --headless --task Unitree-G1-29dof-Velocity</pre>
+
+  <h3>18.1 它做了什么</h3>
+  <pre>1. import 所有 Unitree task，确保 gym.register 生效
+2. argparse 解析命令行
+3. 启动 Isaac Sim / AppLauncher
+4. 根据 task 名解析 env_cfg 和 agent_cfg
+5. 覆盖 num_envs / max_iterations 等参数
+6. 创建日志目录
+7. gym.make(...) 创建环境
+8. RslRlVecEnvWrapper 包装环境
+9. OnPolicyRunner 创建 PPO 训练器
+10. 导出 env.yaml / agent.yaml / deploy.yaml
+11. runner.learn(...) 开始训练</pre>
+
+  <h3>18.2 关键连接点</h3>
+  <ul>
+    <li><code>hydra_task_config(...)</code>：根据 task 名找到 <code>RobotEnvCfg</code> 和 <code>BasePPORunnerCfg</code>。</li>
+    <li><code>gym.make(...)</code>：真正实例化 G1 环境。</li>
+    <li><code>OnPolicyRunner(...)</code>：真正创建 PPO 训练器。</li>
+    <li><code>export_deploy_cfg(...)</code>：导出部署用的 <code>deploy.yaml</code>。</li>
+  </ul>
+
+  <h2>19. export_deploy_cfg.py：Python 怎么生成 C++ 需要的 deploy.yaml</h2>
+  <p>文件：</p>
+  <pre>source/unitree_rl_lab/unitree_rl_lab/utils/export_deploy_cfg.py</pre>
+  <p>它在 <code>train.py</code> 中被调用，从已经构建好的 Isaac Lab 环境对象里提取部署所需信息。</p>
+
+  <h3>19.1 为什么需要 deploy.yaml</h3>
+  <p>C++ 端不会 import Python 环境配置文件，但它必须知道：</p>
+  <ul>
+    <li>observation 顺序怎么拼</li>
+    <li>action 怎么做 scale + offset</li>
+    <li>训练关节顺序和 Unitree SDK 顺序怎么对应</li>
+    <li>step_dt 是多少</li>
+    <li>kp/kd 是多少</li>
+  </ul>
+  <p>这些都由 <code>deploy.yaml</code> 提供。</p>
+
+  <h3>19.2 关键导出项</h3>
+  <ul>
+    <li><code>joint_ids_map</code>：训练关节顺序到 SDK 电机顺序的映射。</li>
+    <li><code>step_dt</code>：部署端策略运行周期。</li>
+    <li><code>stiffness / damping</code>：进入 RL 状态时给电机设定 kp / kd。</li>
+    <li><code>default_joint_pos</code>：动作 offset 和关节相对量都要用。</li>
+    <li><code>commands</code>：速度命令范围。</li>
+    <li><code>actions</code>：scale / offset / clip。</li>
+    <li><code>observations</code>：只导出 policy observation，不导出 critic。</li>
+  </ul>
+
+  <div class="note">
+    <p><strong>通俗理解：</strong><code>deploy.yaml</code> 就是训练环境和部署环境之间的“翻译协议”。没有它，C++ 虽然能加载 ONNX，但不知道输入怎么拼、输出怎么解释。</p>
+  </div>
+
+  <h2>20. play.py：为什么 ONNX 是在这里导出的</h2>
+  <p>脚本：</p>
+  <pre>scripts/rsl_rl/play.py</pre>
+  <p>它做的是：</p>
+  <pre>1. 解析 play 环境配置 RobotPlayEnvCfg
+2. 找到 checkpoint
+3. 创建环境
+4. 创建 runner 并 load checkpoint
+5. 拿到 inference policy
+6. 导出 policy.pt / policy.onnx
+7. 跑推理循环</pre>
+
+  <h3>为什么不在 train.py 里导出 ONNX</h3>
+  <ul>
+    <li>训练中模型一直在变，语义不稳定。</li>
+    <li>play.py 明确指定了一个 checkpoint，导出对象清晰。</li>
+    <li>play.py 会顺手跑推理，等于验证这个 checkpoint 确实能用。</li>
+  </ul>
+
+  <h2>21. 进入 C++ 部署端：最小闭环是什么</h2>
+  <p>C++ 端不需要训练，也不需要 critic / reward / curriculum。它只要做最小闭环：</p>
+  <pre>lowstate
+-> observation
+-> policy.onnx
+-> raw action
+-> processed action
+-> lowcmd</pre>
+
+  <p>对应的核心组件是：</p>
+  <ul>
+    <li><code>ManagerBasedRLEnv</code>：部署版小环境。</li>
+    <li><code>BaseArticulation</code>：把 Unitree lowstate 包装成机器人状态接口。</li>
+    <li><code>ObservationManager</code>：按 deploy.yaml 构造 observation。</li>
+    <li><code>ActionManager</code>：按 deploy.yaml 处理 action。</li>
+    <li><code>OrtRunner</code>：ONNX Runtime 推理。</li>
+    <li><code>State_RLBase</code>：接入 FSM 并驱动机器人。</li>
+  </ul>
+
+  <h2>22. C++ 的 ManagerBasedRLEnv：部署版环境</h2>
+  <p>文件：</p>
+  <pre>deploy/include/isaaclab/envs/manager_based_rl_env.h</pre>
+  <p>构造函数会读取：</p>
+  <pre>deploy.yaml
+-> step_dt
+-> joint_ids_map
+-> default_joint_pos
+-> stiffness
+-> damping
+-> actions
+-> observations</pre>
+  <p>它没有训练端那么复杂，只保留了部署需要的部分：</p>
+  <pre>robot
+observation_manager
+action_manager
+alg (OrtRunner)</pre>
+
+  <h3>step() 做什么</h3>
+  <pre>episode_length += 1
+robot->update()
+obs = observation_manager->compute()
+action = alg->act(obs)
+action_manager->process_action(action)</pre>
+  <p>这就是最小推理闭环。</p>
+
+  <h2>23. BaseArticulation：从 lowstate 读哪些量</h2>
+  <p>文件：</p>
+  <pre>deploy/include/unitree_articulation.h</pre>
+  <p><code>update()</code> 里会读：</p>
+  <ul>
+    <li>IMU gyroscope -> <code>root_ang_vel_b</code></li>
+    <li>IMU quaternion -> <code>projected_gravity_b</code></li>
+    <li>关节位置 / 速度 -> <code>joint_pos</code> / <code>joint_vel</code></li>
+    <li>joystick 指针</li>
+  </ul>
+  <p>也就是说，训练时 actor 用到的大部分传感器量，部署时都从 lowstate 中复现出来了。</p>
+
+  <h2>24. ObservationManager：C++ 怎么构造 actor 输入</h2>
+  <p>文件：</p>
+  <pre>deploy/include/isaaclab/manager/observation_manager.h
+deploy/include/isaaclab/manager/manager_term_cfg.h
+deploy/include/isaaclab/envs/mdp/observations/observations.h</pre>
+
+  <p>核心机制是：</p>
+  <pre>deploy.yaml 里写 observation 名字
+-> C++ 通过 REGISTER_OBSERVATION 注册同名函数
+-> ObservationManager 找到这些函数
+-> 每步调用函数取最新数据
+-> 做 clip / scale / history
+-> 按训练时顺序拼成 ONNX 输入</pre>
+
+  <h3>G1 对应关系</h3>
+  <table>
+    <tr><th>Python policy obs</th><th>C++ 实现</th></tr>
+    <tr><td><code>base_ang_vel</code></td><td><code>REGISTER_OBSERVATION(base_ang_vel)</code></td></tr>
+    <tr><td><code>projected_gravity</code></td><td><code>REGISTER_OBSERVATION(projected_gravity)</code></td></tr>
+    <tr><td><code>velocity_commands</code></td><td><code>REGISTER_OBSERVATION(velocity_commands)</code></td></tr>
+    <tr><td><code>joint_pos_rel</code></td><td><code>REGISTER_OBSERVATION(joint_pos_rel)</code></td></tr>
+    <tr><td><code>joint_vel_rel</code></td><td><code>REGISTER_OBSERVATION(joint_vel_rel)</code></td></tr>
+    <tr><td><code>last_action</code></td><td><code>REGISTER_OBSERVATION(last_action)</code></td></tr>
+  </table>
+
+  <p>这里的一个关键点是：</p>
+  <pre>velocity_commands
+训练时来自 CommandManager
+部署时来自 joystick</pre>
+  <p>虽然来源不同，但对 actor 来说输入维度和语义一致：都是“我现在应该朝哪个方向、以多快速度走”。</p>
+
+  <h2>25. ActionManager：ONNX 输出怎么变成目标关节角</h2>
+  <p>文件：</p>
+  <pre>deploy/include/isaaclab/manager/action_manager.h
+deploy/include/isaaclab/envs/mdp/actions/joint_actions.h</pre>
+  <p>G1 动作的核心公式在 C++ 里直接复现了训练端逻辑：</p>
+  <pre>processed_action = raw_action * scale + offset</pre>
+  <p>对 G1：</p>
+  <pre>scale = 0.25
+offset = default_joint_pos</pre>
+  <p>也就是：</p>
+  <pre>target_joint_pos = policy_output * 0.25 + default_joint_pos</pre>
+  <p>这一步之后，C++ 里拿到的就是可直接写给电机的位置目标。</p>
+
+  <h2>26. OrtRunner：ONNX Runtime 怎么推理</h2>
+  <p>文件：</p>
+  <pre>deploy/include/isaaclab/algorithms/algorithms.h</pre>
+  <p>核心流程：</p>
+  <pre>加载 policy.onnx
+-> 读取 ONNX 输入输出名和 shape
+-> 把 observation map 转成 Tensor
+-> session.Run(...)
+-> 拿到 raw action</pre>
+  <p>这里一个关键约束是：</p>
+  <pre>ONNX 输入名
+必须和 ObservationManager 输出的 key 对得上</pre>
+
+  <h2>27. State_RLBase：把 C++ env 接入 FSM</h2>
+  <p>文件：</p>
+  <pre>deploy/robots/g1_29dof/src/State_RLBase.cpp
+deploy/include/FSM/State_RLBase.h</pre>
+  <p>构造函数里做：</p>
+  <pre>读取 policy_dir
+-> 读 deploy.yaml
+-> 创建 ManagerBasedRLEnv
+-> 创建 BaseArticulation(lowstate)
+-> 创建 OrtRunner(policy.onnx)</pre>
+
+  <h3>进入状态时</h3>
+  <pre>设置每个电机的 kp / kd
+启动 policy thread
+按 step_dt 周期循环 env->step()</pre>
+
+  <h3>run() 里真正发命令</h3>
+  <pre>processed_actions = env->action_manager->processed_actions()
+for each joint i:
+    lowcmd.motor_cmd()[joint_ids_map[i]].q() = processed_actions[i]</pre>
+  <p>也就是说：</p>
+  <pre>训练顺序下的第 i 个动作
+-> 找到对应 SDK 电机 index
+-> 写到 motor_cmd[index].q()</pre>
+
+  <h2>28. main.cpp + config.yaml：程序如何真正跑起来</h2>
+  <p>入口文件：</p>
+  <pre>deploy/robots/g1_29dof/main.cpp</pre>
+  <p>FSM 配置文件：</p>
+  <pre>deploy/robots/g1_29dof/config/config.yaml</pre>
+
+  <h3>28.1 main.cpp 启动顺序</h3>
+  <pre>1. 解析命令行参数（例如 --network eth0）
+2. 初始化 Unitree DDS 通信
+3. 检查 lowcmd 通道是否被其他进程占用
+4. 创建 lowcmd / lowstate
+5. 等待 lowstate 连接机器人
+6. 设置 mode_machine = 29dof
+7. 读取 config.yaml
+8. 创建 CtrlFSM 并启动
+9. 主线程保持进程存活</pre>
+
+  <h3>28.2 FSM 状态</h3>
+  <p>G1 配置里启用了这些状态：</p>
+  <ul>
+    <li><code>Passive</code>：安全待机/阻尼状态。</li>
+    <li><code>FixStand</code>：把机器人插值带到稳定站姿。</li>
+    <li><code>Velocity</code>：RL Walking，对应 <code>State_RLBase</code>。</li>
+    <li><code>Mimic_Dance_102</code> / <code>Mimic_Gangnam_Style</code>：模仿动作状态。</li>
+  </ul>
+
+  <h3>28.3 为什么要先 FixStand 再 Velocity</h3>
+  <p>因为真实机器人直接从任意姿态切进 RL walking 风险很高。设计流程是：</p>
+  <pre>Passive
+-> 手柄进入 FixStand
+-> 机器人站到 RL 熟悉的默认站姿附近
+-> 再切到 Velocity</pre>
+  <p>这比一上电直接让策略接管安全得多。</p>
+
+  <h3>28.4 policy_dir 的作用</h3>
+  <p>在 <code>config.yaml</code> 里：</p>
+  <pre>Velocity:
+  policy_dir: config/policy/velocity</pre>
+  <p>这个目录下应该有：</p>
+  <pre>params/deploy.yaml
+exported/policy.onnx</pre>
+  <p>也可以直接指向训练日志目录。作用是告诉 C++ 去哪里找部署配置和 ONNX 模型。</p>
+
+  <h3>28.5 G1 的具体按键逻辑</h3>
+  <p>G1 控制器通过手柄切状态。对 walking 主线来说，关键逻辑如下：</p>
+  <table>
+    <tr><th>当前状态</th><th>按键</th><th>切到</th><th>作用</th></tr>
+    <tr><td><code>Passive</code></td><td><code>LT + up</code></td><td><code>FixStand</code></td><td>从安全待机进入站立准备</td></tr>
+    <tr><td><code>FixStand</code></td><td><code>LT + B</code></td><td><code>Passive</code></td><td>放弃站立，回安全状态</td></tr>
+    <tr><td><code>FixStand</code></td><td><code>RB + X</code></td><td><code>Velocity</code></td><td>进入 RL walking</td></tr>
+    <tr><td><code>Velocity</code></td><td><code>LT + B</code></td><td><code>Passive</code></td><td>退出 RL walking</td></tr>
+    <tr><td><code>Velocity</code></td><td><code>LT(2s) + down</code></td><td><code>Mimic_Dance_102</code></td><td>切到 mimic 舞蹈策略</td></tr>
+    <tr><td><code>Velocity</code></td><td><code>LT(2s) + left</code></td><td><code>Mimic_Gangnam_Style</code></td><td>切到另一套 mimic 策略</td></tr>
+    <tr><td><code>Mimic_*</code></td><td><code>LT + B</code></td><td><code>Passive</code></td><td>退出 mimic</td></tr>
+    <tr><td><code>Mimic_*</code></td><td><code>RB + X</code></td><td><code>Velocity</code></td><td>从 mimic 回 walking</td></tr>
+  </table>
+  <p>walking 的推荐进入顺序是：</p>
+  <pre>Passive
+-> 按 LT + up
+-> FixStand
+-> 机器人站稳
+-> 按 RB + X
+-> Velocity</pre>
+  <div class="note">
+    <p><strong>通俗理解：</strong>FixStand 是“把机器人摆到策略熟悉姿态”的准备阶段。跳过它直接进 Velocity，风险更高。</p>
+  </div>
+
+  <h2>29. sim2sim：这个工程里怎么做 Mujoco 验证</h2>
+  <p>这个仓库的主训练环境是 Isaac Lab，不是 Mujoco。Mujoco 在这里的角色是：</p>
+  <pre>Isaac Lab 训练
+-> 导出 deploy.yaml + policy.onnx
+-> 用同一套 C++ 控制器接 Unitree Mujoco
+-> 先做 sim2sim 验证
+-> 再考虑 sim2real</pre>
+  <p>所以这里的 sim2sim 不是“换到 Mujoco 再训练一次”，而是“把部署链先在 Mujoco 里演练一遍”。</p>
+
+  <h3>29.1 sim2sim 需要准备什么</h3>
+  <ul>
+    <li>策略目录，至少包含：
+      <ul>
+        <li><code>params/deploy.yaml</code></li>
+        <li><code>exported/policy.onnx</code></li>
+      </ul>
+    </li>
+    <li>已经安装好的 <code>unitree_mujoco</code>。</li>
+    <li>已经编译好的 G1 控制器，例如 <code>deploy/robots/g1_29dof/build/g1_ctrl</code>。</li>
+  </ul>
+
+  <h3>29.2 sim2sim 最短流程</h3>
+  <pre>1. 在 Isaac Lab 训练策略
+2. train.py 导出 deploy.yaml
+3. play.py 导出 policy.onnx
+4. 修改 g1_29dof/config/config.yaml 里的 policy_dir
+5. 启动 unitree_mujoco
+6. 启动 g1_ctrl
+7. 从 Passive -> FixStand -> Velocity
+8. 在 Mujoco 中观察 walking 是否正常</pre>
+
+  <h3>29.3 policy_dir 怎么配</h3>
+  <p>Velocity 状态会从 <code>policy_dir</code> 下继续查找：</p>
+  <pre>params/deploy.yaml
+exported/policy.onnx</pre>
+  <p>常见两种方式：</p>
+  <h4>方式 A：使用部署目录内置策略</h4>
+  <pre>Velocity:
+  policy_dir: config/policy/velocity</pre>
+  <h4>方式 B：直接指向训练日志目录</h4>
+  <pre>Velocity:
+  policy_dir: ../../../logs/rsl_rl/&lt;experiment_name&gt;/&lt;run_name&gt;</pre>
+  <div class="warn">
+    <p><strong>注意：</strong><code>policy_dir</code> 指向的是目录，不是文件。目录下必须有 <code>params/deploy.yaml</code> 和 <code>exported/policy.onnx</code>。</p>
+  </div>
+
+  <h3>29.4 Unitree Mujoco 侧的要求</h3>
+  <ul>
+    <li><code>robot = g1</code></li>
+    <li><code>domain_id = 0</code></li>
+    <li><code>enable_elastic_hand = 1</code></li>
+    <li><code>use_joystck = 1</code></li>
+  </ul>
+  <p>先启动 Mujoco 仿真器，再启动当前仓库里的控制器。</p>
+
+  <h3>29.5 G1 sim2sim 实操顺序</h3>
+  <ol>
+    <li>确认策略目录完整：
+      <pre>params/deploy.yaml
+exported/policy.onnx</pre>
+    </li>
+    <li>编译控制器：
+      <pre>cd deploy/robots/g1_29dof
+mkdir -p build
+cd build
+cmake ..
+make</pre>
+    </li>
+    <li>启动 <code>unitree_mujoco</code> 仿真程序。</li>
+    <li>启动控制器：
+      <pre>cd deploy/robots/g1_29dof/build
+./g1_ctrl</pre>
+    </li>
+    <li>按 <code>LT + up</code> 进入 <code>FixStand</code>。</li>
+    <li>点击 Mujoco 窗口，按 <code>8</code> 让脚落地。</li>
+    <li>等机器人站稳后，按 <code>RB + X</code> 进入 <code>Velocity</code>。</li>
+    <li>点击 Mujoco 窗口，按 <code>9</code> 关闭 elastic band。</li>
+    <li>观察 walking 是否稳定、方向是否和命令一致。</li>
+  </ol>
+
+  <h3>29.6 sim2sim 时你在检查什么</h3>
+  <ul>
+    <li><code>deploy.yaml</code> 里的 observation 顺序和 action 处理是否与 ONNX 匹配。</li>
+    <li><code>joint_ids_map</code> 是否正确。</li>
+    <li><code>policy.onnx</code> 和 <code>deploy.yaml</code> 是否来自同一轮实验。</li>
+    <li>手柄命令映射是否合理。</li>
+    <li>策略是否能在部署链下稳定站立、起步、转向。</li>
+  </ul>
+
+  <h3>29.7 sim2sim 常见问题</h3>
+  <table>
+    <tr><th>现象</th><th>优先检查</th></tr>
+    <tr><td>一切到 Velocity 就倒</td><td><code>policy_dir</code> 是否指错；<code>deploy.yaml</code> 和 <code>policy.onnx</code> 是否匹配；是否跳过了 FixStand</td></tr>
+    <tr><td>方向不对</td><td>C++ 里的 <code>velocity_commands</code> 摇杆映射</td></tr>
+    <tr><td>动作怪异、抖动很大</td><td>action scale / offset 是否正确；关节映射是否错位</td></tr>
+    <tr><td>启动时报 lowcmd 被占用</td><td>是否还有别的控制程序在运行</td></tr>
+    <tr><td>找不到 deploy.yaml / policy.onnx</td><td><code>policy_dir</code> 是否真的指向包含这两个文件的目录</td></tr>
+  </table>
+
+  <h2>30. 整条链路最终闭环</h2>
+  <pre>README / unitree_rl_lab.sh
+-> list_envs.py 触发任务注册
+-> __init__.py 注册 Unitree-G1-29dof-Velocity
+-> velocity_env_cfg.py 定义环境
+-> rsl_rl_ppo_cfg.py 定义 PPO 超参数
+-> train.py 创建环境并训练
+-> export_deploy_cfg.py 导出 deploy.yaml
+-> play.py 加载 checkpoint 并导出 policy.onnx
+-> C++ 读取 deploy.yaml + policy.onnx
+-> lowstate -> observation -> ONNX -> action -> lowcmd
+-> sim2sim (Unitree Mujoco) 验证
+-> sim2real (真实机器人) 运行</pre>
+
+  <h2>31. 最后给一个学习地图</h2>
+  <p>如果以后你重新看这个工程，建议按下面顺序回顾：</p>
+  <ol>
+    <li><code>README.md</code>：先看全局目标和使用方式。</li>
+    <li><code>unitree_rl_lab.sh</code>：确认命令入口怎么转到 Python。</li>
+    <li><code>list_envs.py</code>：理解任务为什么要 import 才会注册。</li>
+    <li><code>g1/29dof/__init__.py</code>：理解 task 名如何绑定环境和 PPO 配置。</li>
+    <li><code>velocity_env_cfg.py</code>：重点读环境、obs、action、reward、termination。</li>
+    <li><code>rsl_rl_ppo_cfg.py</code>：理解 PPO 如何训练这个环境。</li>
+    <li><code>train.py</code>：看训练主流程和日志产物。</li>
+    <li><code>export_deploy_cfg.py</code>：看 deploy.yaml 从哪里来。</li>
+    <li><code>play.py</code>：看 ONNX 怎么导出。</li>
+    <li><code>deploy/include/... / State_RLBase.cpp</code>：看 C++ 如何复刻 actor 输入输出。</li>
+    <li><code>main.cpp + config.yaml</code>：看真实程序怎么进入 RL 状态。</li>
+    <li><code>sim2sim</code>：最后把整条部署链在 Mujoco 里联调一遍。</li>
+  </ol>
+
+  <div class="warn">
+    <p><strong>最后一条经验：</strong>这个工程不是“一个大脚本”，而是“配置驱动 + 训练驱动 + 部署驱动”三层系统。你只要一直抓住主线 <code>task -> env -> agent -> train -> deploy.yaml -> policy.onnx -> C++</code>，就不会迷路。</p>
+  </div>
+</body>
+</html>

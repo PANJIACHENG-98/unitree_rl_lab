@@ -73,3 +73,11 @@ datasets
 
 # Mimic
 *.npz
+
+# local runtime logs
+deploy/robots/go2/log/
+*.log
+
+# python cache
+__pycache__/
+*.pyc
